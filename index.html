@@ -1,0 +1,1504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Christmas Tree — High-Detail Pixel Art</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background: #040711;
+      color: #d0d7de;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding:
+        env(safe-area-inset-top)
+        env(safe-area-inset-right)
+        max(10px, env(safe-area-inset-bottom))
+        env(safe-area-inset-left);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 12px 6px;
+    }
+
+    canvas {
+      width: min(860px, calc(100vw - 24px), calc(100dvh - 88px));
+      height: min(860px, calc(100vw - 24px), calc(100dvh - 88px));
+      max-width: 100%;
+      max-height: 100%;
+      display: block;
+      background: #060914;
+      border-radius: 10px;
+      touch-action: none;
+      box-shadow: 0 20px 70px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .controls {
+      flex: 0 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      max-width: calc(100vw - 20px);
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(10, 14, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-size: 12px;
+      opacity: 0.85;
+      transition: opacity 0.2s ease;
+    }
+
+    .controls:hover {
+      opacity: 1;
+    }
+
+    .controls button {
+      background: rgba(255, 255, 255, 0.09);
+      color: #f0f6fc;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      padding: 5px 11px;
+      min-height: 32px;
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      transition: background 0.15s ease;
+    }
+
+    .controls button:hover,
+    .controls button:active {
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .hint {
+      color: #8b949e;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 640px) {
+      .stage {
+        padding: 8px 8px 4px;
+      }
+
+      canvas {
+        width: min(100vw - 16px, 100dvh - 116px);
+        height: min(100vw - 16px, 100dvh - 116px);
+        border-radius: 8px;
+      }
+
+      .controls {
+        gap: 6px;
+        padding: 7px 9px;
+        border-radius: 16px;
+        font-size: 11.5px;
+      }
+
+      .controls button {
+        padding: 6px 10px;
+        min-height: 34px;
+      }
+
+      .hint {
+        display: none;
+      }
+    }
+
+    @media (max-height: 500px) and (orientation: landscape) {
+      .stage {
+        padding: 4px 8px;
+      }
+
+      canvas {
+        width: min(100vw - 16px, 100dvh - 68px);
+        height: min(100vw - 16px, 100dvh - 68px);
+      }
+
+      .controls {
+        padding: 4px 8px;
+        gap: 6px;
+        font-size: 11px;
+      }
+
+      .controls button {
+        padding: 4px 9px;
+        min-height: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="treeCanvas" width="1610" height="1610" aria-label="High-detail Spinning 3D Pixel Christmas Tree"></canvas>
+  </div>
+
+  <div class="controls">
+    <button id="btnPause" type="button">Pause (Space)</button>
+    <button id="btnReplay" type="button">Replay (R)</button>
+    <button id="btnTime" type="button">Auto · Sáng (T)</button>
+    <button id="btnMusic" type="button">Nhạc: Chạm để bật (M)</button>
+    <span class="hint">Drag to spin</span>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // Adaptive resolution: 1155x1155 (231x165 cells) on mobile phones for smooth FPS,
+      // 1610x1610 (322x230 cells) on desktop/tablet. Both are exact multiples of 5x7.
+      const isCompact = Math.min(window.innerWidth || 1024, window.innerHeight || 1024) < 640;
+      const W = isCompact ? 1155 : 1610;
+      const H = isCompact ? 1155 : 1610;
+      const CW = 5;
+      const CH = 7;
+      const COLS = (W / CW) | 0;
+      const ROWS = (H / CH) | 0;
+      const CELL_COUNT = ROWS * COLS;
+      const DENSITY = isCompact ? 0.58 : 1.0;
+
+      // Scene & camera constants
+      const TREE_H = 2.55;
+      const TREE_R = 1.18;
+      const BASE_Y = -1.22;
+      const TIERS = 5;
+      const CAM_DIST = 9.0;
+      const FOCAL = (2250.0 * W) / 900;
+      const TILT = 0.22;
+      const COS_TILT = Math.cos(TILT);
+      const SIN_TILT = Math.sin(TILT);
+      const NSNOW = isCompact ? 2100 : 3200;
+      const DAY_DURATION = 36.0; // seconds for full Sáng -> Trưa -> Chiều -> Tối cycle
+
+      // Studio spotlight in camera space (top-left-front)
+      const L_LEN = Math.hypot(-0.45, 0.72, 0.52);
+      const LX = -0.45 / L_LEN;
+      const LY = 0.72 / L_LEN;
+      const LZ = 0.52 / L_LEN;
+      // Half-vector for specular highlights (L + V where V = (0, 0, 1))
+      const H_LEN = Math.hypot(LX, LY, LZ + 1.0);
+      const HX = LX / H_LEN;
+      const HY = LY / H_LEN;
+      const HZ = (LZ + 1.0) / H_LEN;
+
+      const GOLD = [255, 208, 74];
+      const RED = [232, 46, 54];
+      const BAUBLES = [
+        RED,
+        GOLD,
+        [75, 145, 255],
+        [255, 125, 195],
+        [255, 155, 45],
+        [175, 95, 240],
+        [70, 220, 200],
+      ];
+
+      // [angleDeg, dist, [sx, sy, sz], yawDeg, boxColor, ribbonColor, delay]
+      const GIFTS = [
+        [200, 1.22, [0.56, 0.43, 0.50], 25, [152, 98, 218], GOLD, 0.00],
+        [250, 1.06, [0.43, 0.56, 0.43], -15, [52, 168, 92], RED, 0.25],
+        [320, 1.32, [0.60, 0.40, 0.50], 40, RED, GOLD, 0.50],
+        [10, 1.20, [0.46, 0.36, 0.46], 10, [58, 108, 232], RED, 0.75],
+        [80, 1.26, [0.50, 0.46, 0.50], -30, [238, 122, 42], GOLD, 1.00],
+        [140, 1.12, [0.39, 0.31, 0.39], 20, [215, 42, 62], GOLD, 1.25],
+      ];
+
+      // Original 5x7 glyphs
+      const GLYPH_CHARS = "01#$%&*+=@";
+      const GLYPH_ROWS = {
+        "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+        "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+        "#": [".#.#.", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", ".#.#."],
+        "$": ["..#..", ".####", "#.#..", ".###.", "..#.#", "####.", "..#.."],
+        "%": ["##..#", "##..#", "...#.", "..#..", ".#...", "#..##", "#..##"],
+        "&": [".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"],
+        "*": [".....", "#.#.#", ".###.", "#####", ".###.", "#.#.#", "....."],
+        "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
+        "=": [".....", ".....", "#####", ".....", "#####", ".....", "....."],
+        "@": [".###.", "#...#", "#.###", "#.#.#", "#.###", "#....", ".###."],
+      };
+
+      const GLYPHS = GLYPH_CHARS.split("").map((ch) => {
+        const mask = new Uint8Array(CW * CH);
+        const rows = GLYPH_ROWS[ch];
+        for (let r = 0; r < CH; r++) {
+          const line = rows[r];
+          for (let c = 0; c < CW; c++) {
+            mask[r * CW + c] = line[c] === "#" ? 1 : 0;
+          }
+        }
+        return mask;
+      });
+
+      // Deterministic PRNG (Mulberry32)
+      function createRng(seed) {
+        let s = seed >>> 0;
+        let spare = null;
+
+        function random() {
+          s = (s + 0x6d2b79f5) | 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        }
+
+        function uniform(a, b) {
+          return a + (b - a) * random();
+        }
+
+        function normal() {
+          if (spare !== null) {
+            const v = spare;
+            spare = null;
+            return v;
+          }
+          let u = 0;
+          let v = 0;
+          while (u === 0) u = random();
+          while (v === 0) v = random();
+          const mag = Math.sqrt(-2.0 * Math.log(u));
+          spare = mag * Math.sin(2.0 * Math.PI * v);
+          return mag * Math.cos(2.0 * Math.PI * v);
+        }
+
+        return { random, uniform, normal };
+      }
+
+      const rng = createRng(7);
+
+      function treeRadius(h, angle) {
+        const frac = (h * TIERS) % 1.0;
+        // Subtle fluted pine bough silhouette
+        const lobe = 1.0 + 0.065 * Math.cos(angle * 7.0 + h * 11.0);
+        return TREE_R * (1.0 - h) * (0.58 + 0.42 * (1.0 - frac)) * lobe;
+      }
+
+      // Flag values:
+      // 0 = matte/shaded surface
+      // 1 = glossy bauble / satin ribbon (adds specular highlight)
+      // 2 = emissive glow (star core)
+      // 3 = twinkling fairy light
+      function buildScene() {
+        const MAX_PTS = 270000;
+        const pos = new Float32Array(MAX_PTS * 3);
+        const nrm = new Int8Array(MAX_PTS * 3);
+        const col = new Uint8Array(MAX_PTS * 3);
+        const t0 = new Float32Array(MAX_PTS);
+        const flags = new Uint8Array(MAX_PTS);
+        const phase = new Float32Array(MAX_PTS);
+        let count = 0;
+
+        function pushPoint(x, y, z, nx, ny, nz, r, g, b, timeAppear, flag = 0, ph = 0) {
+          const i3 = count * 3;
+          pos[i3] = x;
+          pos[i3 + 1] = y;
+          pos[i3 + 2] = z;
+          nrm[i3] = (nx * 127) | 0;
+          nrm[i3 + 1] = (ny * 127) | 0;
+          nrm[i3 + 2] = (nz * 127) | 0;
+          col[i3] = r < 0 ? 0 : r > 255 ? 255 : r;
+          col[i3 + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+          col[i3 + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+          t0[count] = timeAppear;
+          flags[count] = flag;
+          phase[count] = ph;
+          count++;
+        }
+
+        function addSphere(cx, cy, cz, radius, n, color, timeAppear, flag = 1, ph = 0) {
+          for (let i = 0; i < n; i++) {
+            const x = rng.normal();
+            const y = rng.normal();
+            const z = rng.normal();
+            const len = Math.hypot(x, y, z) || 1;
+            const nx = x / len;
+            const ny = y / len;
+            const nz = z / len;
+            pushPoint(
+              cx + nx * radius,
+              cy + ny * radius,
+              cz + nz * radius,
+              nx,
+              ny,
+              nz,
+              color[0],
+              color[1],
+              color[2],
+              timeAppear,
+              flag,
+              ph
+            );
+          }
+        }
+
+        // 1. Snowy ground disc (dense, soft cool snow with subtle warm center bounce)
+        const nGround = (92000 * DENSITY) | 0;
+        for (let i = 0; i < nGround; i++) {
+          const r = 1.92 * Math.sqrt(rng.random());
+          const a = rng.random() * 2 * Math.PI;
+          const x = r * Math.cos(a);
+          const z = r * Math.sin(a);
+          const edgeFade = Math.max(0.42, 1.0 - Math.pow(r / 1.95, 2.2) * 0.55);
+          const warm = Math.max(0, 1.0 - r / 1.3) * 18;
+          const shade = (182 + rng.random() * 68) * edgeFade;
+          const ripple = Math.sin(x * 4.5) * Math.cos(z * 4.5) * 0.015;
+          pushPoint(
+            x,
+            BASE_Y - 0.02 + ripple,
+            z,
+            0.0,
+            1.0,
+            0.0,
+            shade * 0.80 + warm,
+            shade * 0.90 + warm * 0.7,
+            shade * 1.02,
+            r * 0.34,
+            0
+          );
+        }
+
+        // 2. Trunk (textured bark)
+        for (let i = 0; i < 650; i++) {
+          const a = rng.random() * 2 * Math.PI;
+          const h = rng.random() * 0.34;
+          const rad = 0.14 * (1 - h * 0.2);
+          const nx = Math.cos(a);
+          const nz = Math.sin(a);
+          const bark = rng.uniform(0.75, 1.15);
+          pushPoint(
+            rad * nx,
+            BASE_Y + h,
+            rad * nz,
+            nx,
+            0.1,
+            nz,
+            108 * bark,
+            68 * bark,
+            38 * bark,
+            0.18,
+            0
+          );
+        }
+
+        // 3. Tree body (lush layered pine needles with frosted tips & deep inner shadows)
+        const nTree = (88000 * DENSITY) | 0;
+        for (let i = 0; i < nTree; i++) {
+          const h = Math.pow(rng.random(), 0.85);
+          const a = rng.random() * 2 * Math.PI;
+          const outerR = treeRadius(h, a);
+          const shell = 1.0 - Math.pow(rng.random(), 3.2) * 0.82;
+          const r = outerR * shell;
+          const x = r * Math.cos(a);
+          const z = r * Math.sin(a);
+          const y = BASE_Y + h * TREE_H + (rng.random() - 0.5) * 0.025;
+
+          // Approximate outward-upward bough normal
+          const nx = Math.cos(a) * 0.88;
+          const ny = 0.47;
+          const nz = Math.sin(a) * 0.88;
+
+          const k = rng.random();
+          const tipBoost = Math.max(0, (shell - 0.78) / 0.22);
+          const frost = tipBoost * rng.random() * 48;
+          const colR = 14 + 34 * k + frost * 0.85;
+          const colG = 92 + 128 * (0.35 * shell + 0.65 * k) + frost;
+          const colB = 26 + 44 * k + frost * 1.15;
+
+          pushPoint(
+            x,
+            y,
+            z,
+            nx,
+            ny,
+            nz,
+            colR,
+            colG,
+            colB,
+            0.35 + h * 2.8 + rng.random() * 0.25,
+            0
+          );
+        }
+
+        // 4. Garland spiral (rich crimson & gold tinsel)
+        const nGarland = (11000 * DENSITY) | 0;
+        for (let i = 0; i < nGarland; i++) {
+          const h = rng.uniform(0.06, 0.91);
+          const ang = h * 5.5 * 2 * Math.PI;
+          const r = treeRadius(h, ang) * 1.035 + rng.uniform(-0.015, 0.018);
+          const nx = Math.cos(ang);
+          const nz = Math.sin(ang);
+          const bright = rng.uniform(0.82, 1.15);
+          const isGoldEdge = rng.random() < 0.18;
+          const base = isGoldEdge ? GOLD : RED;
+          pushPoint(
+            r * nx,
+            BASE_Y + h * TREE_H + rng.uniform(-0.022, 0.022),
+            r * nz,
+            nx,
+            0.3,
+            nz,
+            base[0] * bright,
+            base[1] * bright,
+            base[2] * bright,
+            3.3 + (h - 0.06) * 2.2,
+            1
+          );
+        }
+
+        // 5. Warm twinkling fairy lights dotted around the tree
+        const LIGHT_COLORS = [
+          [255, 230, 140],
+          [255, 195, 90],
+          [255, 120, 110],
+          [140, 220, 255],
+        ];
+        for (let i = 0; i < 110; i++) {
+          const h = rng.uniform(0.07, 0.92);
+          const a = rng.uniform(0, 2 * Math.PI);
+          const r = treeRadius(h, a) * 1.02;
+          const lcol = LIGHT_COLORS[i % LIGHT_COLORS.length];
+          addSphere(
+            r * Math.cos(a),
+            BASE_Y + h * TREE_H,
+            r * Math.sin(a),
+            0.032,
+            45,
+            lcol,
+            3.5 + h * 2.1,
+            3,
+            rng.uniform(0, Math.PI * 2)
+          );
+        }
+
+        // 6. Glossy baubles
+        const nBaublePts = Math.max(240, (480 * DENSITY) | 0);
+        for (let i = 0; i < 28; i++) {
+          const h = rng.uniform(0.08, 0.85);
+          const a = rng.uniform(0, 2 * Math.PI);
+          const r = treeRadius(h, a) * 0.98;
+          addSphere(
+            r * Math.cos(a),
+            BASE_Y + h * TREE_H - 0.03,
+            r * Math.sin(a),
+            0.095,
+            nBaublePts,
+            BAUBLES[i % BAUBLES.length],
+            4.5 + i * 0.09,
+            1
+          );
+        }
+
+        // 7. 3D Beveled Star on top
+        const starCy = BASE_Y + TREE_H + 0.14;
+        const sector = (2 * Math.PI) / 5;
+        const halfSector = Math.PI / 5;
+        const nStar = Math.max(1200, (2400 * DENSITY) | 0);
+        let starAdded = 0;
+        while (starAdded < nStar) {
+          const x = rng.uniform(-1, 1);
+          const y = rng.uniform(-1, 1);
+          const ang = Math.atan2(y, x);
+          const rad = Math.hypot(x, y);
+          const modVal = (((ang - Math.PI / 2 + halfSector) % sector) + sector) % sector;
+          const d = Math.abs(modVal - halfSector);
+          const maxR = 1.0 + ((0.42 - 1.0) * d) / halfSector;
+          if (rad <= maxR) {
+            const depth = Math.max(0, 1 - rad / maxR) * 0.075;
+            const sgn = rng.random() < 0.5 ? 1 : -1;
+            const z = sgn * depth + rng.uniform(-0.008, 0.008);
+            const coreBoost = 1 - Math.min(1, rad / 0.95);
+            pushPoint(
+              x * 0.20,
+              starCy + y * 0.20,
+              z,
+              x * 0.4,
+              y * 0.4,
+              sgn * 0.9,
+              255,
+              212 + 40 * coreBoost,
+              78 + 115 * coreBoost,
+              4.1,
+              2
+            );
+            starAdded++;
+          }
+        }
+
+        // 8. Gifts: richly shaded boxes, satin ribbons, and 3D bows
+        for (const [deg, dist, size, yawDeg, boxColor, ribColor, delay] of GIFTS) {
+          const a = (deg * Math.PI) / 180;
+          const yaw = (yawDeg * Math.PI) / 180;
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const [sx, sy, sz] = size;
+          const bx = dist * Math.cos(a);
+          const by = BASE_Y + sy / 2;
+          const bz = dist * Math.sin(a);
+
+          const areas = [sy * sz, sy * sz, sx * sz, sx * sz, sx * sy, sx * sy];
+          const totalArea = areas.reduce((acc, v) => acc + v, 0);
+          const cdf = [];
+          let cum = 0;
+          for (let f = 0; f < 6; f++) {
+            cum += areas[f] / totalArea;
+            cdf.push(cum);
+          }
+
+          const w = (0.062 * (sx + sz)) / 1.0;
+          const nBoxPts = Math.max(3800, (7500 * DENSITY) | 0);
+          for (let i = 0; i < nBoxPts; i++) {
+            const u = rng.random();
+            let f = 0;
+            while (f < 5 && u > cdf[f]) f++;
+
+            let px = (rng.random() - 0.5) * sx;
+            let py = (rng.random() - 0.5) * sy;
+            let pz = (rng.random() - 0.5) * sz;
+            let nx = 0, ny = 0, nz = 0;
+            const sign = f % 2 ? 1 : -1;
+            const axis = (f / 2) | 0;
+            if (axis === 0) {
+              px = sign * (sx / 2);
+              nx = sign;
+            } else if (axis === 1) {
+              py = sign * (sy / 2);
+              ny = sign;
+            } else {
+              pz = sign * (sz / 2);
+              nz = sign;
+            }
+
+            const isRib = (Math.abs(px) < w && nx === 0) || (Math.abs(pz) < w && nz === 0);
+            const baseCol = isRib ? ribColor : boxColor;
+            const bright = rng.uniform(0.90, 1.08);
+            const rx = px * cosY + pz * sinY + bx;
+            const ry = py + by;
+            const rz = -px * sinY + pz * cosY + bz;
+            const rnx = nx * cosY + nz * sinY;
+            const rnz = -nx * sinY + nz * cosY;
+            const timeAppear = 5.3 + delay + (py / sy + 0.5) * 0.4 + (isRib ? 0.35 : 0);
+
+            pushPoint(
+              rx,
+              ry,
+              rz,
+              rnx,
+              ny,
+              rnz,
+              baseCol[0] * bright,
+              baseCol[1] * bright,
+              baseCol[2] * bright,
+              timeAppear,
+              isRib ? 1 : 0
+            );
+          }
+
+          for (const sgn of [-1, 1]) {
+            const ox = sgn * 0.072;
+            const oy = sy / 2 + 0.032;
+            const bowX = ox * cosY + bx;
+            const bowY = oy + by;
+            const bowZ = -ox * sinY + bz;
+            addSphere(bowX, bowY, bowZ, 0.056, 140, ribColor, 6.5 + delay, 1);
+          }
+        }
+
+        return {
+          count,
+          pos: pos.subarray(0, count * 3),
+          nrm: nrm.subarray(0, count * 3),
+          col: col.subarray(0, count * 3),
+          t0: t0.subarray(0, count),
+          flags: flags.subarray(0, count),
+          phase: phase.subarray(0, count),
+        };
+      }
+
+      const scene = buildScene();
+
+      // Multi-layer snow particles (dense swirling winter snowfall)
+      const snowPos = new Float32Array(NSNOW * 3);
+      const snowFall = new Float32Array(NSNOW);
+      const snowPhase = new Float32Array(NSNOW);
+      const snowSize = new Uint8Array(NSNOW);
+      for (let i = 0; i < NSNOW; i++) {
+        snowPos[i * 3] = rng.uniform(-3.8, 3.8);
+        snowPos[i * 3 + 1] = rng.uniform(BASE_Y - 0.15, 2.8);
+        snowPos[i * 3 + 2] = rng.uniform(-3.8, 3.8);
+        snowFall[i] = rng.uniform(0.28, 0.85);
+        snowPhase[i] = rng.uniform(0, 6.28);
+        const r = rng.random();
+        snowSize[i] = r < 0.14 ? 4 : r < 0.48 ? 3 : 2;
+      }
+
+      // Canvas & pre-allocated rendering buffers
+      const canvas = document.getElementById("treeCanvas");
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const imageData = ctx.createImageData(W, H);
+      const pixels32 = new Uint32Array(imageData.data.buffer);
+
+      const testBuf = new ArrayBuffer(4);
+      new Uint8Array(testBuf).set([1, 2, 3, 4]);
+      const isLittleEndian = new Uint32Array(testBuf)[0] === 0x04030201;
+
+      function packRGBA(r, g, b) {
+        return isLittleEndian
+          ? (0xff000000 | (b << 16) | (g << 8) | r) >>> 0
+          : ((r << 24) | (g << 16) | (b << 8) | 0xff) >>> 0;
+      }
+
+      // Day-night keyframes: [tNorm, topRGB, botRGB, ambient, dirLight, tintRGB, starVis, glowVis, sunVis]
+      const DAY_KEYS = [
+        [0.00, [118, 174, 232], [242, 208, 194], 0.74, 0.54, [1.06, 0.98, 0.93], 0.00, 0.35, 0.85], // Sáng
+        [0.25, [86, 156, 228],  [208, 228, 245], 0.90, 0.56, [1.00, 1.02, 1.05], 0.00, 0.05, 1.00], // Trưa
+        [0.52, [54, 70, 134],   [236, 146, 108], 0.62, 0.56, [1.10, 0.90, 0.80], 0.30, 0.65, 0.70], // Chiều
+        [0.76, [6, 10, 24],     [24, 38, 72],    0.42, 0.48, [0.88, 0.94, 1.10], 1.00, 1.00, 0.00], // Tối
+        [1.00, [118, 174, 232], [242, 208, 194], 0.74, 0.54, [1.06, 0.98, 0.93], 0.00, 0.35, 0.85], // Sáng (wrap)
+      ];
+
+      function lerp(a, b, u) {
+        return a + (b - a) * u;
+      }
+
+      function sampleDayCycle(phase01) {
+        const p = ((phase01 % 1) + 1) % 1;
+        let idx = 0;
+        while (idx < DAY_KEYS.length - 2 && p > DAY_KEYS[idx + 1][0]) idx++;
+        const k0 = DAY_KEYS[idx];
+        const k1 = DAY_KEYS[idx + 1];
+        const span = k1[0] - k0[0] || 1;
+        const raw = (p - k0[0]) / span;
+        const u = raw * raw * (3 - 2 * raw); // smoothstep
+
+        return {
+          topR: lerp(k0[1][0], k1[1][0], u),
+          topG: lerp(k0[1][1], k1[1][1], u),
+          topB: lerp(k0[1][2], k1[1][2], u),
+          botR: lerp(k0[2][0], k1[2][0], u),
+          botG: lerp(k0[2][1], k1[2][1], u),
+          botB: lerp(k0[2][2], k1[2][2], u),
+          ambient: lerp(k0[3], k1[3], u),
+          dirStrength: lerp(k0[4], k1[4], u),
+          tintR: lerp(k0[5][0], k1[5][0], u),
+          tintG: lerp(k0[5][1], k1[5][1], u),
+          tintB: lerp(k0[5][2], k1[5][2], u),
+          starVis: lerp(k0[6], k1[6], u),
+          glowVis: lerp(k0[7], k1[7], u),
+          sunVis: lerp(k0[8], k1[8], u),
+        };
+      }
+
+      // Precompute soft winter cloud / snowy mist mask + star halo mask in cell space
+      const skyR = new Uint8Array(CELL_COUNT);
+      const skyG = new Uint8Array(CELL_COUNT);
+      const skyB = new Uint8Array(CELL_COUNT);
+      const skyGid = new Int8Array(CELL_COUNT);
+      const cloudMask = new Float32Array(CELL_COUNT);
+      const starHaloMask = new Float32Array(CELL_COUNT);
+      skyGid.fill(-1);
+
+      const starWorldY = BASE_Y + TREE_H + 0.14;
+      const starScreenY = H * 0.5 - (starWorldY * COS_TILT) * (FOCAL / (CAM_DIST - starWorldY * SIN_TILT));
+      const starCellY = starScreenY / CH;
+      const starCellX = COLS * 0.5;
+
+      for (let cy = 0; cy < ROWS; cy++) {
+        const v = cy / ROWS;
+        // Soft winter cloud layer strongest in upper-mid sky & snowy mist near bottom
+        const band = Math.exp(-Math.pow((v - 0.34) / 0.22, 2)) * 0.65 + Math.pow(v, 2.2) * 0.45;
+        for (let cx = 0; cx < COLS; cx++) {
+          const idx = cy * COLS + cx;
+          const n1 = Math.sin(cx * 0.042 + cy * 0.055) * 0.5 + 0.5;
+          const n2 = Math.cos(cx * 0.095 - cy * 0.08 + 1.3) * 0.5 + 0.5;
+          const n3 = Math.sin(cx * 0.19 + cy * 0.16) * 0.5 + 0.5;
+          const cloud = Math.max(0, (n1 * 0.55 + n2 * 0.30 + n3 * 0.15) - 0.32) * 1.47;
+          cloudMask[idx] = Math.min(1, cloud * band);
+
+          const dx = (cx - starCellX) / 85;
+          const dy = (cy - starCellY) / 68;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 1.0) {
+            const h = 1.0 - d2;
+            starHaloMask[idx] = h * h;
+          }
+        }
+      }
+
+      // Background twinkling stars in upper sky (visible from dusk through night)
+      const STAR_COUNT = 160;
+      const skyStars = [];
+      for (let i = 0; i < STAR_COUNT; i++) {
+        const cx = (rng.random() * COLS) | 0;
+        const cy = (rng.random() * (ROWS * 0.68)) | 0;
+        const cell = cy * COLS + cx;
+        skyStars.push({
+          cell,
+          phase: rng.uniform(0, Math.PI * 2),
+          speed: rng.uniform(1.2, 3.5),
+          base: rng.uniform(80, 180),
+          gid: rng.random() < 0.5 ? 6 : 7, // '*' or '+'
+        });
+      }
+
+      const zBuf = new Float32Array(CELL_COUNT);
+      const cellGid = new Int8Array(CELL_COUNT);
+      const cellFlag = new Uint8Array(CELL_COUNT);
+      const cellR = new Uint8Array(CELL_COUNT);
+      const cellG = new Uint8Array(CELL_COUNT);
+      const cellB = new Uint8Array(CELL_COUNT);
+
+      function updateSky(t, dayPhase, day) {
+        // Sun / Moon arc position across upper sky
+        const sunX = COLS * (0.18 + dayPhase * 1.15);
+        const sunY = ROWS * (0.38 - Math.sin(dayPhase * Math.PI * 1.65) * 0.24);
+        const moonX = COLS * 0.78;
+        const moonY = ROWS * 0.16;
+        const cloudShift = ((t * 2.2) | 0) % COLS;
+
+        for (let cy = 0; cy < ROWS; cy++) {
+          const v = cy / ROWS;
+          const rowOff = cy * COLS;
+          const gR = lerp(day.topR, day.botR, v);
+          const gG = lerp(day.topG, day.botG, v);
+          const gB = lerp(day.topB, day.botB, v);
+
+          const sunDy = (cy - sunY) / 36;
+          const sunDy2 = sunDy * sunDy;
+          const moonDy = (cy - moonY) / 14;
+          const moonDy2 = moonDy * moonDy;
+
+          for (let cx = 0; cx < COLS; cx++) {
+            const idx = rowOff + cx;
+            const shiftedCx = (cx + cloudShift) % COLS;
+            const cl = cloudMask[rowOff + shiftedCx];
+
+            // Snowy white clouds during day, cool dark clouds at night
+            const clBright = lerp(34, 242, 1 - day.starVis * 0.85);
+            let r = lerp(gR, clBright, cl * 0.42);
+            let g = lerp(gG, clBright + 4, cl * 0.42);
+            let b = lerp(gB, clBright + 10, cl * 0.44);
+
+            // Warm sun halo during morning/noon/sunset
+            if (day.sunVis > 0.01 && sunDy2 < 1.0) {
+              const sdx = (cx - sunX) / 42;
+              const sd2 = sdx * sdx + sunDy2;
+              if (sd2 < 1.0) {
+                const sh = (1.0 - sd2) * (1.0 - sd2) * day.sunVis;
+                r += sh * 72;
+                g += sh * 58;
+                b += sh * 32;
+              }
+            }
+
+            // Soft moon glow at night
+            if (day.starVis > 0.1 && moonDy2 < 1.0) {
+              const mdx = (cx - moonX) / 16;
+              const md2 = mdx * mdx + moonDy2;
+              if (md2 < 1.0) {
+                const mh = (1.0 - md2) * (1.0 - md2) * day.starVis;
+                r += mh * 95;
+                g += mh * 108;
+                b += mh * 135;
+              }
+            }
+
+            // Golden aura around the tree star
+            const halo = starHaloMask[idx] * day.glowVis;
+            if (halo > 0.001) {
+              r += halo * 34;
+              g += halo * 24;
+              b += halo * 10;
+            }
+
+            skyR[idx] = r > 255 ? 255 : r | 0;
+            skyG[idx] = g > 255 ? 255 : g | 0;
+            skyB[idx] = b > 255 ? 255 : b | 0;
+          }
+        }
+      }
+
+      function render(t, angle, dayPhase) {
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const day = sampleDayCycle(dayPhase);
+
+        updateSky(t, dayPhase, day);
+
+        zBuf.fill(-Infinity);
+        cellGid.set(skyGid);
+        cellFlag.fill(4); // 4 = sky cell
+        cellR.set(skyR);
+        cellG.set(skyG);
+        cellB.set(skyB);
+
+        // Animate twinkling sky stars (fade in during dusk/night)
+        if (day.starVis > 0.02) {
+          for (let i = 0; i < STAR_COUNT; i++) {
+            const st = skyStars[i];
+            const tw = 0.45 + 0.55 * Math.sin(t * st.speed + st.phase);
+            const br = (st.base * tw * day.starVis) | 0;
+            if (br < 4) continue;
+            const c = st.cell;
+            cellGid[c] = st.gid;
+            cellR[c] = Math.min(255, skyR[c] + br);
+            cellG[c] = Math.min(255, skyG[c] + br);
+            cellB[c] = Math.min(255, skyB[c] + ((br * 1.15) | 0));
+          }
+        }
+
+        // Dynamic light vector shifts gently with sun/moon position
+        const lightAngle = (dayPhase - 0.25) * 1.6;
+        const rawLx = Math.sin(lightAngle) * 0.65 - 0.25;
+        const rawLy = 0.72;
+        const rawLz = 0.52;
+        const lLen = Math.hypot(rawLx, rawLy, rawLz) || 1;
+        const dLX = rawLx / lLen;
+        const dLY = rawLy / lLen;
+        const dLZ = rawLz / lLen;
+        const hLen = Math.hypot(dLX, dLY, dLZ + 1.0) || 1;
+        const dHX = dLX / hLen;
+        const dHY = dLY / hLen;
+        const dHZ = (dLZ + 1.0) / hLen;
+
+        const pos = scene.pos;
+        const nrm = scene.nrm;
+        const col = scene.col;
+        const t0 = scene.t0;
+        const flags = scene.flags;
+        const phase = scene.phase;
+        const n = scene.count;
+
+        for (let i = 0; i < n; i++) {
+          if (t0[i] > t) continue;
+
+          const i3 = i * 3;
+          const px = pos[i3];
+          const py = pos[i3 + 1];
+          const pz = pos[i3 + 2];
+
+          const rx = px * cosA + pz * sinA;
+          const rz = -px * sinA + pz * cosA;
+          const y = py * COS_TILT - rz * SIN_TILT;
+          const z = py * SIN_TILT + rz * COS_TILT;
+          const k = FOCAL / (CAM_DIST - z);
+          const sx = W * 0.5 + rx * k;
+          const sy = H * 0.5 - y * k;
+
+          const cx = Math.floor(sx / CW);
+          const cy = Math.floor(sy / CH);
+          if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) continue;
+
+          const cell = cy * COLS + cx;
+          if (z >= zBuf[cell]) {
+            zBuf[cell] = z;
+
+            const fl = flags[i];
+            let shade = 0.52 + (0.48 * (z + 2.2)) / 4.4;
+            if (shade < 0.48) shade = 0.48;
+            else if (shade > 1.05) shade = 1.05;
+
+            let spec = 0;
+            let rr, gg, bb;
+            if (fl < 2) {
+              // 3D normal-based directional lighting + time-of-day ambient & tint
+              const nx = nrm[i3] / 127;
+              const ny = nrm[i3 + 1] / 127;
+              const nz = nrm[i3 + 2] / 127;
+              const rnx = nx * cosA + nz * sinA;
+              const rnz = -nx * sinA + nz * cosA;
+              const tny = ny * COS_TILT - rnz * SIN_TILT;
+              const tnz = ny * SIN_TILT + rnz * COS_TILT;
+
+              let ndl = rnx * dLX + tny * dLY + tnz * dLZ;
+              if (ndl < 0) ndl = 0;
+              shade *= day.ambient + day.dirStrength * ndl;
+
+              if (fl === 1) {
+                let ndh = rnx * dHX + tny * dHY + tnz * dHZ;
+                if (ndh > 0) {
+                  spec = Math.pow(ndh, 24) * 145;
+                }
+              }
+
+              rr = col[i3] * shade * day.tintR + spec;
+              gg = col[i3 + 1] * shade * day.tintG + spec;
+              bb = col[i3 + 2] * shade * day.tintB + spec;
+            } else if (fl === 2) {
+              // Emissive golden star pulse (glows extra warmly at night)
+              shade = 0.92 + 0.14 * Math.sin(t * 2.8) + day.glowVis * 0.08;
+              rr = col[i3] * shade;
+              gg = col[i3 + 1] * shade;
+              bb = col[i3 + 2] * shade;
+            } else {
+              // Twinkling fairy lights (brighter contrast at night)
+              const tw = 0.45 + 0.65 * Math.sin(t * 4.2 + phase[i]);
+              shade = 0.65 + (0.45 + day.glowVis * 0.25) * tw;
+              rr = col[i3] * shade;
+              gg = col[i3 + 1] * shade;
+              bb = col[i3 + 2] * shade;
+            }
+
+            cellGid[cell] = i % 10;
+            cellFlag[cell] = fl;
+            cellR[cell] = rr > 255 ? 255 : rr < 0 ? 0 : rr | 0;
+            cellG[cell] = gg > 255 ? 255 : gg < 0 ? 0 : gg | 0;
+            cellB[cell] = bb > 255 ? 255 : bb < 0 ? 0 : bb | 0;
+          }
+        }
+
+        // Expand cells -> 5x7 character glyphs with balanced micro-pixel texture
+        for (let cy = 0; cy < ROWS; cy++) {
+          const baseY = cy * CH;
+          const rowCellOffset = cy * COLS;
+
+          for (let cx = 0; cx < COLS; cx++) {
+            const cell = rowCellOffset + cx;
+            const gid = cellGid[cell];
+            const fl = cellFlag[cell];
+            const r = cellR[cell];
+            const g = cellG[cell];
+            const b = cellB[cell];
+            const baseX = cx * CW;
+
+            if (gid < 0) {
+              // Sky base cell with subtle micro-grid bevel
+              const fg = packRGBA(r, g, b);
+              const bg = packRGBA((r * 238) >> 8, (g * 238) >> 8, (b * 238) >> 8);
+              for (let gy = 0; gy < CH; gy++) {
+                const rowStart = (baseY + gy) * W + baseX;
+                const cVal = gy === CH - 1 ? bg : fg;
+                pixels32[rowStart] = cVal;
+                pixels32[rowStart + 1] = cVal;
+                pixels32[rowStart + 2] = cVal;
+                pixels32[rowStart + 3] = cVal;
+                pixels32[rowStart + 4] = bg;
+              }
+              continue;
+            }
+
+            // Soften cell background contrast so micro-ASCII looks rich & painterly
+            const bgMul = fl === 2 || fl === 3 ? 215 : fl === 4 ? 225 : 162;
+            const fg = packRGBA(r, g, b);
+            const bg = packRGBA((r * bgMul) >> 8, (g * bgMul) >> 8, (b * bgMul) >> 8);
+            const mask = GLYPHS[gid];
+
+            for (let gy = 0; gy < CH; gy++) {
+              const rowStart = (baseY + gy) * W + baseX;
+              const mStart = gy * CW;
+              pixels32[rowStart] = mask[mStart] ? fg : bg;
+              pixels32[rowStart + 1] = mask[mStart + 1] ? fg : bg;
+              pixels32[rowStart + 2] = mask[mStart + 2] ? fg : bg;
+              pixels32[rowStart + 3] = mask[mStart + 3] ? fg : bg;
+              pixels32[rowStart + 4] = mask[mStart + 4] ? fg : bg;
+            }
+          }
+        }
+
+        // Draw dense multi-depth snow dots on top
+        for (let i = 0; i < NSNOW; i++) {
+          const i3 = i * 3;
+          const px = snowPos[i3];
+          const py = snowPos[i3 + 1];
+          const pz = snowPos[i3 + 2];
+
+          const rx = px * cosA + pz * sinA;
+          const rz = -px * sinA + pz * cosA;
+          const y = py * COS_TILT - rz * SIN_TILT;
+          const z = py * SIN_TILT + rz * COS_TILT;
+          const k = FOCAL / (CAM_DIST - z);
+          const sx = Math.trunc(W * 0.5 + rx * k);
+          const sy = Math.trunc(H * 0.5 - y * k);
+
+          let shade = 0.66 + (0.34 * (z + 2.8)) / 5.6;
+          if (shade < 0.58) shade = 0.58;
+          else if (shade > 1.0) shade = 1.0;
+          const v = (255 * shade) | 0;
+          const snowCol = packRGBA((v * 0.96) | 0, (v * 0.98) | 0, v);
+          const sz = snowSize[i];
+
+          if (sz === 4) {
+            // Soft rounded 4x4 foreground flake (skip outer corners)
+            for (let dy = 0; dy < 4; dy++) {
+              const yy = sy + dy;
+              if (yy < 0 || yy >= H) continue;
+              const rowOff = yy * W;
+              const edgeY = dy === 0 || dy === 3;
+              for (let dx = 0; dx < 4; dx++) {
+                if (edgeY && (dx === 0 || dx === 3)) continue;
+                const xx = sx + dx;
+                if (xx >= 0 && xx < W) {
+                  pixels32[rowOff + xx] = snowCol;
+                }
+              }
+            }
+          } else {
+            for (let dy = 0; dy < sz; dy++) {
+              const yy = sy + dy;
+              if (yy < 0 || yy >= H) continue;
+              const rowOff = yy * W;
+              for (let dx = 0; dx < sz; dx++) {
+                const xx = sx + dx;
+                if (xx >= 0 && xx < W) {
+                  pixels32[rowOff + xx] = snowCol;
+                }
+              }
+            }
+          }
+        }
+
+        ctx.putImageData(imageData, 0, 0);
+      }
+
+      // Animation state & interaction
+      const TIME_MODES = [
+        { label: "Auto", phase: null },
+        { label: "Sáng", phase: 0.00 },
+        { label: "Trưa", phase: 0.25 },
+        { label: "Chiều", phase: 0.52 },
+        { label: "Tối", phase: 0.76 },
+      ];
+
+      const state = {
+        t: 0.0,
+        angle: 0.0,
+        dayPhase: 0.0,
+        timeModeIdx: 0,
+        paused: false,
+        last: performance.now(),
+        dragging: false,
+        dragLastX: 0,
+      };
+
+      const btnPause = document.getElementById("btnPause");
+      const btnReplay = document.getElementById("btnReplay");
+      const btnTime = document.getElementById("btnTime");
+      const btnMusic = document.getElementById("btnMusic");
+
+      // ------------------------------------------------------------------
+      // Web Audio Christmas Music Engine (Celesta / Music Box + Warm Pad)
+      // Medley: "We Wish You a Merry Christmas" -> "Jingle Bells" (loop)
+      // ------------------------------------------------------------------
+      const NOTE_MIDI = {
+        C3: 48, D3: 50, E3: 52, F3: 53, Fs3: 54, G3: 55, A3: 57, B3: 59,
+        C4: 60, D4: 62, E4: 64, F4: 65, Fs4: 66, G4: 67, A4: 69, B4: 71,
+        C5: 72, D5: 74, E5: 76, F5: 77, Fs5: 78, G5: 79, A5: 81, B5: 83,
+      };
+
+      function midiToFreq(m) {
+        return 440 * Math.pow(2, (m - 69) / 12);
+      }
+
+      // [melodyNoteOrNull, beats, chordArrayOrNull]
+      const MELODY_EVENTS = [
+        // --- We Wish You a Merry Christmas (C Major, 3/4, tempo ~144 BPM) ---
+        ["G4", 1, null],
+        ["C5", 1, ["C3", "G3", "E4"]], ["C5", 0.5, null], ["D5", 0.5, null], ["C5", 0.5, null], ["B4", 0.5, null],
+        ["A4", 1, ["F3", "C4", "A4"]], ["A4", 1, null], ["A4", 1, null],
+        ["D5", 1, ["D3", "A3", "Fs4"]], ["D5", 0.5, null], ["E5", 0.5, null], ["D5", 0.5, null], ["C5", 0.5, null],
+        ["B4", 1, ["G3", "D4", "G4"]], ["G4", 1, null], ["G4", 1, null],
+        ["E5", 1, ["E3", "B3", "G4"]], ["E5", 0.5, null], ["F5", 0.5, null], ["E5", 0.5, null], ["D5", 0.5, null],
+        ["C5", 1, ["A3", "E4", "C5"]], ["A4", 1, null], ["G4", 0.5, null], ["G4", 0.5, null],
+        ["A4", 1, ["F3", "C4", "A4"]], ["D5", 1, ["D3", "A3", "Fs4"]], ["B4", 1, ["G3", "D4", "G4"]],
+        ["C5", 2, ["C3", "G3", "E4"]], ["G4", 1, null],
+
+        ["C5", 1, ["C3", "G3", "E4"]], ["C5", 1, null], ["C5", 1, null],
+        ["B4", 2, ["G3", "D4", "G4"]], ["B4", 1, null],
+        ["C5", 1, ["A3", "E4", "A4"]], ["B4", 1, null], ["A4", 1, null],
+        ["G4", 2, ["G3", "D4", "B4"]], ["D5", 1, null],
+        ["E5", 1, ["C3", "G3", "E4"]], ["D5", 1, null], ["C5", 1, null],
+        ["G5", 1, ["G3", "D4", "B4"]], ["G4", 1, null], ["G4", 0.5, null], ["G4", 0.5, null],
+        ["A4", 1, ["F3", "C4", "A4"]], ["D5", 1, ["G3", "D4", "F4"]], ["B4", 1, null],
+        ["C5", 3, ["C3", "G3", "E4"]],
+        [null, 1, null],
+
+        // --- Jingle Bells (Chorus, C Major) ---
+        ["E5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 2, null],
+        ["E5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 2, null],
+        ["E5", 1, ["C3", "G3", "E4"]], ["G5", 1, null], ["C5", 1.5, null], ["D5", 0.5, null],
+        ["E5", 4, ["C3", "G3", "E4"]],
+        ["F5", 1, ["F3", "C4", "A4"]], ["F5", 1, null], ["F5", 1.5, null], ["F5", 0.5, null],
+        ["F5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 1, null], ["E5", 0.5, null], ["E5", 0.5, null],
+        ["E5", 1, ["D3", "A3", "Fs4"]], ["D5", 1, null], ["D5", 1, null], ["E5", 1, null],
+        ["D5", 2, ["G3", "D4", "B4"]], ["G5", 2, null],
+
+        ["E5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 2, null],
+        ["E5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 2, null],
+        ["E5", 1, ["C3", "G3", "E4"]], ["G5", 1, null], ["C5", 1.5, null], ["D5", 0.5, null],
+        ["E5", 4, ["C3", "G3", "E4"]],
+        ["F5", 1, ["F3", "C4", "A4"]], ["F5", 1, null], ["F5", 1.5, null], ["F5", 0.5, null],
+        ["F5", 1, ["C3", "G3", "E4"]], ["E5", 1, null], ["E5", 1, null], ["E5", 0.5, null], ["E5", 0.5, null],
+        ["G5", 1, ["G3", "D4", "F4"]], ["G5", 1, null], ["F5", 1, null], ["D5", 1, null],
+        ["C5", 4, ["C3", "G3", "E4"]],
+        [null, 1.5, null],
+      ];
+
+      const BEAT_SEC = 0.42; // ~143 BPM (gentle, festive music-box pace)
+      const music = {
+        ctx: null,
+        master: null,
+        padFilter: null,
+        reverb: null,
+        enabled: true,
+        userMuted: false,
+        started: false,
+        stepIdx: 0,
+        nextNoteTime: 0,
+        timerId: null,
+      };
+
+      function createImpulse(ctx, seconds = 1.8, decay = 2.6) {
+        const len = (ctx.sampleRate * seconds) | 0;
+        const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const data = buf.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            const env = Math.pow(1 - i / len, decay);
+            data[i] = (Math.random() * 2 - 1) * env;
+          }
+        }
+        return buf;
+      }
+
+      function initAudio() {
+        if (music.ctx) return;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+
+        const ctx = new AudioCtx();
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.ratio.value = 3;
+
+        const master = ctx.createGain();
+        master.gain.value = 0.42;
+
+        const reverb = ctx.createConvolver();
+        reverb.buffer = createImpulse(ctx, 1.8, 2.5);
+
+        const wetGain = ctx.createGain();
+        wetGain.gain.value = 0.30;
+
+        const padFilter = ctx.createBiquadFilter();
+        padFilter.type = "lowpass";
+        padFilter.frequency.value = 920;
+
+        padFilter.connect(master);
+        master.connect(comp);
+        master.connect(reverb);
+        reverb.connect(wetGain);
+        wetGain.connect(comp);
+        comp.connect(ctx.destination);
+
+        music.ctx = ctx;
+        music.master = master;
+        music.padFilter = padFilter;
+      }
+
+      function playBellNote(freq, time, durSec) {
+        const ctx = music.ctx;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const chime = ctx.createOscillator();
+
+        osc1.type = "sine";
+        osc1.frequency.setValueAtTime(freq, time);
+
+        osc2.type = "triangle";
+        osc2.frequency.setValueAtTime(freq * 2, time);
+
+        chime.type = "sine";
+        chime.frequency.setValueAtTime(freq * 3, time);
+
+        const g1 = ctx.createGain();
+        const g2 = ctx.createGain();
+        const gChime = ctx.createGain();
+
+        const tail = Math.max(0.7, durSec + 0.55);
+        g1.gain.setValueAtTime(0.0001, time);
+        g1.gain.linearRampToValueAtTime(0.26, time + 0.01);
+        g1.gain.exponentialRampToValueAtTime(0.0008, time + tail);
+
+        g2.gain.setValueAtTime(0.0001, time);
+        g2.gain.linearRampToValueAtTime(0.055, time + 0.008);
+        g2.gain.exponentialRampToValueAtTime(0.0005, time + tail * 0.6);
+
+        gChime.gain.setValueAtTime(0.0001, time);
+        gChime.gain.linearRampToValueAtTime(0.035, time + 0.004);
+        gChime.gain.exponentialRampToValueAtTime(0.0005, time + 0.09);
+
+        osc1.connect(g1);
+        osc2.connect(g2);
+        chime.connect(gChime);
+        g1.connect(music.master);
+        g2.connect(music.master);
+        gChime.connect(music.master);
+
+        osc1.start(time);
+        osc2.start(time);
+        chime.start(time);
+        osc1.stop(time + tail + 0.05);
+        osc2.stop(time + tail + 0.05);
+        chime.stop(time + 0.12);
+      }
+
+      function playChordPad(chordNotes, time, durSec = 1.35) {
+        const ctx = music.ctx;
+        for (const name of chordNotes) {
+          const midi = NOTE_MIDI[name];
+          if (!midi) continue;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(midiToFreq(midi), time);
+
+          gain.gain.setValueAtTime(0.0001, time);
+          gain.gain.linearRampToValueAtTime(0.055, time + 0.08);
+          gain.gain.exponentialRampToValueAtTime(0.0008, time + durSec);
+
+          osc.connect(gain);
+          gain.connect(music.padFilter);
+          osc.start(time);
+          osc.stop(time + durSec + 0.05);
+        }
+      }
+
+      function scheduleMusic() {
+        if (!music.ctx || !music.enabled || music.ctx.state !== "running") return;
+        const lookAhead = 0.22;
+        while (music.nextNoteTime < music.ctx.currentTime + lookAhead) {
+          const [noteName, beats, chord] = MELODY_EVENTS[music.stepIdx];
+          const durSec = beats * BEAT_SEC;
+
+          if (noteName && NOTE_MIDI[noteName]) {
+            playBellNote(midiToFreq(NOTE_MIDI[noteName]), music.nextNoteTime, durSec);
+          }
+          if (chord) {
+            playChordPad(chord, music.nextNoteTime, Math.max(1.25, durSec * 2.4));
+          }
+
+          music.nextNoteTime += durSec;
+          music.stepIdx = (music.stepIdx + 1) % MELODY_EVENTS.length;
+        }
+      }
+
+      const showKeys = !isCompact && !(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+      function keyHint(k) {
+        return showKeys ? ` (${k})` : "";
+      }
+
+      btnReplay.textContent = `Replay${keyHint("R")}`;
+      btnPause.textContent = `Pause${keyHint("Space")}`;
+
+      function updateMusicButton() {
+        if (!music.enabled || music.userMuted) {
+          btnMusic.textContent = `Nhạc: Tắt${keyHint("M")}`;
+        } else if (!music.ctx || music.ctx.state !== "running") {
+          btnMusic.textContent = `Nhạc: Chạm để bật${keyHint("M")}`;
+        } else {
+          btnMusic.textContent = `Nhạc: Đang phát${keyHint("M")}`;
+        }
+      }
+
+      async function startMusicIfAllowed() {
+        if (music.userMuted || !music.enabled) return;
+        initAudio();
+        if (!music.ctx) return;
+        if (music.ctx.state === "suspended") {
+          try {
+            await music.ctx.resume();
+          } catch {
+            updateMusicButton();
+            return;
+          }
+        }
+        if (music.ctx.state === "running") {
+          if (!music.started) {
+            music.started = true;
+            music.nextNoteTime = music.ctx.currentTime + 0.06;
+          }
+          if (!music.timerId) {
+            music.timerId = setInterval(scheduleMusic, 50);
+          }
+          scheduleMusic();
+        }
+        updateMusicButton();
+      }
+
+      async function toggleMusic() {
+        if (!music.ctx) {
+          music.userMuted = false;
+          music.enabled = true;
+          await startMusicIfAllowed();
+          return;
+        }
+        if (music.ctx.state !== "running") {
+          music.userMuted = false;
+          music.enabled = true;
+          await startMusicIfAllowed();
+          return;
+        }
+        music.enabled = !music.enabled;
+        music.userMuted = !music.enabled;
+        if (music.enabled) {
+          music.nextNoteTime = music.ctx.currentTime + 0.05;
+          scheduleMusic();
+        }
+        updateMusicButton();
+      }
+
+      function getPhaseName(p) {
+        const x = ((p % 1) + 1) % 1;
+        if (x < 0.14 || x >= 0.90) return "Sáng";
+        if (x < 0.42) return "Trưa";
+        if (x < 0.66) return "Chiều";
+        return "Tối";
+      }
+
+      function updateTimeLabel() {
+        const mode = TIME_MODES[state.timeModeIdx];
+        if (mode.phase === null) {
+          btnTime.textContent = `Auto · ${getPhaseName(state.dayPhase)}${keyHint("T")}`;
+        } else {
+          btnTime.textContent = `Khóa: ${mode.label}${keyHint("T")}`;
+        }
+      }
+
+      function cycleTimeMode() {
+        state.timeModeIdx = (state.timeModeIdx + 1) % TIME_MODES.length;
+        const mode = TIME_MODES[state.timeModeIdx];
+        if (mode.phase !== null) {
+          state.dayPhase = mode.phase;
+        }
+        updateTimeLabel();
+      }
+
+      function togglePause() {
+        state.paused = !state.paused;
+        btnPause.textContent = (state.paused ? "Resume" : "Pause") + keyHint("Space");
+      }
+
+      function replay() {
+        state.t = 0.0;
+        if (state.paused) togglePause();
+      }
+
+      btnPause.addEventListener("click", togglePause);
+      btnReplay.addEventListener("click", replay);
+      btnTime.addEventListener("click", cycleTimeMode);
+      btnMusic.addEventListener("click", toggleMusic);
+
+      // Unlock browser autoplay on first user interaction anywhere (except btnMusic which toggles directly)
+      function unlockOnGesture(e) {
+        if (e && (e.target === btnMusic || btnMusic.contains(e.target))) return;
+        if (!music.userMuted && (!music.ctx || music.ctx.state !== "running")) {
+          startMusicIfAllowed();
+        }
+      }
+      window.addEventListener("pointerdown", unlockOnGesture);
+
+      // Try starting automatically (works if browser allows autoplay)
+      startMusicIfAllowed();
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "m" || e.key === "M") {
+          toggleMusic();
+          return;
+        }
+        unlockOnGesture();
+        if (e.code === "Space") {
+          e.preventDefault();
+          togglePause();
+        } else if (e.key === "r" || e.key === "R") {
+          replay();
+        } else if (e.key === "t" || e.key === "T") {
+          cycleTimeMode();
+        }
+      });
+
+      canvas.addEventListener("pointerdown", (e) => {
+        state.dragging = true;
+        state.dragLastX = e.clientX;
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!state.dragging) return;
+        const dx = e.clientX - state.dragLastX;
+        state.dragLastX = e.clientX;
+        state.angle += dx * 0.01;
+      });
+
+      canvas.addEventListener("pointerup", () => {
+        state.dragging = false;
+      });
+
+      canvas.addEventListener("pointercancel", () => {
+        state.dragging = false;
+      });
+
+      function frame(now) {
+        let dt = (now - state.last) / 1000;
+        state.last = now;
+        if (dt > 0.1) dt = 0.1;
+
+        if (!state.paused) {
+          state.t += dt;
+          if (!state.dragging) {
+            state.angle += dt * 0.5;
+          }
+
+          if (TIME_MODES[state.timeModeIdx].phase === null) {
+            state.dayPhase = (state.dayPhase + dt / DAY_DURATION) % 1.0;
+          }
+          updateTimeLabel();
+
+          for (let i = 0; i < NSNOW; i++) {
+            const i3 = i * 3;
+            snowPos[i3 + 1] -= snowFall[i] * dt;
+            snowPos[i3] += (Math.sin(state.t * 1.4 + snowPhase[i]) * 0.22 + 0.08) * dt;
+            snowPos[i3 + 2] += Math.cos(state.t * 1.1 + snowPhase[i]) * 0.10 * dt;
+            if (snowPos[i3 + 1] < BASE_Y - 0.15) {
+              snowPos[i3 + 1] = 2.8;
+              snowPos[i3] = rng.uniform(-3.8, 3.8);
+              snowPos[i3 + 2] = rng.uniform(-3.8, 3.8);
+            }
+          }
+        }
+
+        render(state.t, state.angle, state.dayPhase);
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
